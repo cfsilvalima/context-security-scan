@@ -130,9 +130,16 @@ RE_EXEC_VERB = re.compile(
 # NO url and no download verb visible -- slips past has_download_execute_pattern() entirely
 # (it requires a download verb). Classic obfuscation technique in Windows attacks/LOLBins,
 # checked separately, always blocks regardless of URL presence.
+#
+# third security review: the first version ("-e " + 20+ alnum chars, no powershell context
+# required) was a serious false positive -- matched `curl -e <long url>` (curl's --referer
+# flag!), `sed -e 's/.../.../''`, `docker run -e VAR=long_value`. A rule that blocks legitimate
+# commands often is a rule users disable. Now requires "powershell"/"pwsh" in the SAME string
+# (".*?" with DOTALL also covers a line break, same lesson as review 1) + a minimum "-en"
+# prefix (not a bare "-e") before the blob.
 RE_OBFUSCATED_COMMAND = re.compile(
-    r'-e(nc(odedcommand)?)?\s+[a-zA-Z0-9+/=]{20,}',
-    re.IGNORECASE
+    r'\b(powershell(?:\.exe)?|pwsh)\b.*?-en\w*\s+[a-zA-Z0-9+/=]{20,}',
+    re.IGNORECASE | re.DOTALL
 )
 
 
@@ -284,18 +291,22 @@ def check_virustotal(domain, timeout=5):
 
 
 def load_allowlist(path=None):
+    """Third security review: rejects an entry with no dot (e.g. "com" typed by mistake
+    instead of "github.com") -- domain_allowed() uses endswith("." + d), so a bare "com" in
+    the allowlist would grant trust to ANY *.com. A real domain always has at least one dot;
+    a dot-less entry is always a misconfiguration, never a valid domain."""
     path = path or default_allowlist_path()
     domains = set()
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
-                if line and not line.startswith("#"):
+                if line and not line.startswith("#") and "." in line:
                     domains.add(line.lower())
     else:
         for line in DEFAULT_ALLOWLIST.splitlines():
             line = line.strip()
-            if line and not line.startswith("#"):
+            if line and not line.startswith("#") and "." in line:
                 domains.add(line.lower())
     return domains
 
@@ -391,6 +402,17 @@ def check_command(command, allowlist, check_age=True):
             )
 
     return result
+
+
+def _safe_relpath(path, root):
+    """os.path.relpath raises ValueError if path and root are on different drives (e.g. a
+    symlink/junction pointing outside root) -- third security review: this would crash the
+    whole --full/--session-start scan on an unhandled exception (same "checker that crashes
+    fails open" theme as before). Falls back to the absolute path if relpath fails."""
+    try:
+        return os.path.relpath(path, root)
+    except ValueError:
+        return path
 
 
 def _list_files(root, patterns):
@@ -541,7 +563,7 @@ def _print_report(root, findings_hooks, findings_skills, findings_claude, reputa
     ):
         print(f"\n[{title}] — {len(findings)} finding(s)")
         for path, line, reason in findings:
-            rel = os.path.relpath(path, root)
+            rel = _safe_relpath(path, root)
             loc = f"{rel}:{line}" if line else rel
             print(f"  - {loc} — {reason}")
     if reputation:
@@ -661,7 +683,7 @@ def session_start_mode(root):
         ("hooks", findings_hooks), ("skills/commands", findings_skills), ("CLAUDE.md", findings_claude)
     ):
         for path, line, reason in findings[:5]:
-            rel = os.path.relpath(path, root)
+            rel = _safe_relpath(path, root)
             loc = f"{rel}:{line}" if line else rel
             lines.append(f"- [{title}] {loc} — {reason}")
 

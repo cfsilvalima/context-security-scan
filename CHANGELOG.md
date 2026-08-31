@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.3.0
+
+Third security-review pass, applied immediately — this time focused on false positives
+and failure modes of the checker itself, not just new attack coverage:
+
+- **Fixes a serious false-positive regression from 2.2.0.** The `-EncodedCommand`/`-enc`
+  detection added in 2.2.0 matched any `-e` flag followed by 20+ alphanumeric characters,
+  with no PowerShell context required — this collided with `curl -e <url>` (curl's
+  `--referer` flag), `sed -e 's/.../.../'`, `docker run -e VAR=long_value`, and similar
+  everyday commands. A rule that blocks legitimate work often is a rule people disable.
+  Detection now requires `powershell`/`pwsh` to appear in the same command, plus a minimum
+  `-en` prefix (not a bare `-e`).
+- **Allowlist entries with no dot are now rejected at load time.** `domain_allowed()` uses
+  `endswith("." + d)`, so a typo like `com` instead of `github.com` in `allowlist.txt` would
+  silently grant trust to any `*.com` domain. A real domain always has at least one dot.
+- **`os.path.relpath` no longer crashes the scan.** If a scanned path is on a different
+  drive than the scan root (e.g. a symlink/junction), `relpath` raises `ValueError` —
+  previously unhandled, which could take down the whole `--full`/`--session-start` run on
+  an unhandled exception. Falls back to the absolute path instead.
+
 ## 2.2.0
 
 Second security-review pass, applied immediately:
