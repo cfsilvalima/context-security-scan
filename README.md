@@ -12,15 +12,16 @@ doesn't have by default:
    domain outside your allowlist that was registered less than 12 months ago
    is also blocked, even without that pattern.
 2. **A forced comprehension check on the files that matter.** When a hook,
-   skill, or `CLAUDE.md` file is written or edited, this tells the agent to
-   stop and actually read the new content before trusting it — automatically,
-   with zero cost on your ordinary source files.
+   skill, MCP server config (`.mcp.json`), or `CLAUDE.md` file is written or
+   edited, this tells the agent to stop and actually read the new content
+   before trusting it — automatically, with zero cost on your ordinary
+   source files.
 3. **A scan that runs itself at the start of every session**, instead of
    relying on you to remember to run it.
 4. **An on-demand audit of what's already in your context** (`--full`): hooks
-   (`settings.json`), skills/commands, `CLAUDE.md` — links outside the
-   allowlist, known prompt-injection phrasings, and (optionally) VirusTotal
-   reputation for anything suspicious.
+   (`settings.json`), MCP server configs (`.mcp.json`), skills/commands,
+   `CLAUDE.md` — links outside the allowlist, known prompt-injection
+   phrasings, and (optionally) VirusTotal reputation for anything suspicious.
 
 ## Why this exists
 
@@ -71,10 +72,14 @@ compromised backup is exactly where this kind of payload tends to resurface.
 
 ## What gets blocked vs. what only warns (`--hook`)
 
-- **Download piped straight into an interpreter** (`curl ... | bash`,
-  `iwr ... | iex`, etc.) → **always blocked**, exit 2, regardless of domain —
-  even one already on your allowlist. Split it into two commands: download
-  to a file, inspect/hash it, then run it.
+- **A download verb and an execution/interpreter verb anywhere in the same
+  command** (`curl`/`wget`/`iwr`/`irm`/`certutil`/`bitsadmin` together with
+  `bash`/`sh`/`iex`/`powershell`/`python`/`mshta`/`regsvr32`/`rundll32`/
+  `wscript`/`cscript`, etc. — checked by presence, not by a `|`/`;` connector
+  on the same line, so a download on one line and the run on the next inside
+  the same command still counts) → **always blocked**, exit 2, regardless of
+  domain — even one already on your allowlist. Split it into two separate
+  commands: download to a file, inspect/hash it, then run it.
 - **Domain outside the allowlist, registered less than 12 months ago** (via
   a free RDAP lookup, standard library only) → **blocked**, even without a
   download-execute pattern. A failed/timed-out lookup does not block on that

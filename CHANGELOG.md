@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.1.0
+
+Security review of the tool itself, applied immediately:
+
+- **Fixes a real bypass of the "always blocks" download-and-execute rule.**
+  The previous detection required `|`/`;` connecting a download command and
+  an interpreter *on the same line*. A multi-line command in the same tool
+  call — e.g. `curl -o x.sh URL` on one line, `bash x.sh` on the next — slipped
+  through undetected. Detection is now presence-based (a download verb AND
+  an execution verb anywhere in the command text, regardless of line breaks
+  or connectors), closing that gap. This trades a higher false-positive rate
+  for not missing a disguised download-and-execute.
+- Broadened verb coverage: adds `irm`/`Invoke-RestMethod` (a very common
+  PowerShell download verb, previously missing entirely) and Windows LOLBins
+  (`certutil`, `bitsadmin`, `mshta`, `regsvr32`, `rundll32`, `wscript`,
+  `cscript`, `pwsh`, `cmd`) as recognized download/execution verbs.
+- **`.mcp.json` (MCP server configs) added to scope.** An MCP server's
+  `command`/`args` launches an arbitrary process — same risk class as a hook
+  — and was entirely missing from both `--post-edit` and `--full` before
+  this release.
+- File-size cap (2MB) on skill/CLAUDE.md scanning, so a deliberately huge
+  injected file can't stall `--session-start` (which runs synchronously on
+  every session).
+- Host is validated against a safe character set and URL-encoded before
+  being used to build an RDAP/VirusTotal request — defense in depth, even
+  though the request target itself was always fixed (not attacker-steerable).
+
 ## 2.0.0
 
 **Breaking:** download-and-execute in a single command (`curl ... | bash`,

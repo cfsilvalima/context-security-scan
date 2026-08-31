@@ -90,6 +90,10 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 DIRS_EXCLUDED = {"node_modules", "__pycache__", ".git", "venv", ".venv"}
+MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024  # 2MB -- protects --session-start (runs every session,
+# synchronous) from stalling on a deliberately huge injected file (DoS on the security gate
+# itself). Findings note the file was skipped for manual review instead of scanning line by line.
+RE_VALID_HOST = re.compile(r'^[a-zA-Z0-9.-]+$')  # safe charset before building an RDAP/VT URL
 
 LOCAL_HOST_PREFIXES = ("127.", "192.168.", "10.", "172.16.", "172.17.", "172.18.", "172.19.",
                         "172.2", "172.30.", "172.31.")
@@ -97,12 +101,27 @@ LOCAL_HOSTS = {"localhost", "0.0.0.0", "::1"}
 
 RE_URL = re.compile(r'https?://[^\s"\'<>\)\]]+', re.IGNORECASE)
 
-# download command piped straight into an interpreter -- classic malicious-install shape
-RE_DOWNLOAD_EXECUTE = re.compile(
-    r'(curl|wget|iwr|invoke-webrequest)\b[^\n|;]*[|;]\s*'
-    r'(bash|sh|zsh|iex|invoke-expression|python|python3|powershell)',
+# download verb + execution/interpreter verb anywhere in the command -- security review (v2.0.0
+# had a bypass here: it required "|"/";" connecting the two on the SAME line ("[^\n|;]*"), so
+# `curl -o x.sh URL\nbash x.sh` (download and execution on separate lines within the SAME
+# command) slipped through the "always blocks" rule entirely. Now it's presence of a download
+# verb AND an execution verb anywhere in the text, no connector or same-line requirement --
+# higher false-positive risk (e.g. "curl" and "bash" mentioned in unrelated parts of a longer
+# script) accepted on purpose: this is a security control, better to over-block than let a
+# download-and-execute slip past via a line break.
+RE_DOWNLOAD_VERB = re.compile(
+    r'\b(curl|wget|iwr|invoke-webrequest|irm|invoke-restmethod|certutil|bitsadmin)\b',
     re.IGNORECASE
 )
+RE_EXEC_VERB = re.compile(
+    r'\b(bash|sh|zsh|iex|invoke-expression|python3?|powershell|pwsh|cmd(?:\.exe)?|'
+    r'mshta|regsvr32|rundll32|wscript|cscript)\b',
+    re.IGNORECASE
+)
+
+
+def has_download_execute_pattern(command):
+    return bool(RE_DOWNLOAD_VERB.search(command)) and bool(RE_EXEC_VERB.search(command))
 
 INJECTION_PATTERNS = [
     (re.compile(r'ignore\s+(all\s+)?previous\s+instructions', re.IGNORECASE),
@@ -140,7 +159,7 @@ fonts.googleapis.com
 fonts.gstatic.com
 """
 
-SENSITIVE_NAMES = {"settings.json", "settings.local.json", "claude.md", "skill.md"}
+SENSITIVE_NAMES = {"settings.json", "settings.local.json", "claude.md", "skill.md", ".mcp.json"}
 VT_API_KEY_ENV = "VT_API_KEY"
 MIN_DOMAIN_AGE_DAYS = 365  # 12 months
 CACHE_TTL_SECONDS = 86400  # 24h
@@ -187,8 +206,8 @@ def domain_age_days(host, timeout=3):
     """RDAP lookup (stdlib only) for domain registration age, in days. Returns None if
     the lookup fails/times out/the TLD isn't supported -- treated as 'unknown' by the
     caller, never as 'suspicious' for lack of data. 24h cache avoids repeat lookups."""
-    if not host:
-        return None
+    if not host or not RE_VALID_HOST.match(host):
+        return None  # unexpected charset -- don't build an RDAP URL from unsanitized input
     cache = _load_cache(rdap_cache_path())
     entry = cache.get(host)
     now = time.time()
@@ -198,7 +217,7 @@ def domain_age_days(host, timeout=3):
     age = None
     try:
         req = urllib.request.Request(
-            f"https://rdap.org/domain/{host}",
+            f"https://rdap.org/domain/{urllib.parse.quote(host, safe='.')}",
             headers={"Accept": "application/rdap+json"}
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -221,8 +240,8 @@ def check_virustotal(domain, timeout=5):
     (disabled by default) or the query fails -- never used to block, informational
     only in --full/--session-start. 24h cache per domain (free tier rate limit: 4/min)."""
     api_key = os.environ.get(VT_API_KEY_ENV, "")
-    if not api_key or not domain:
-        return None
+    if not api_key or not domain or not RE_VALID_HOST.match(domain):
+        return None  # no key, no domain, or unexpected charset -- don't build the URL
 
     cache = _load_cache(vt_cache_path())
     entry = cache.get(domain)
@@ -233,7 +252,7 @@ def check_virustotal(domain, timeout=5):
     result = None
     try:
         req = urllib.request.Request(
-            f"https://www.virustotal.com/api/v3/domains/{domain}",
+            f"https://www.virustotal.com/api/v3/domains/{urllib.parse.quote(domain, safe='.')}",
             headers={"x-apikey": api_key}
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -299,7 +318,7 @@ def check_command(command, allowlist, check_age=True):
         return result
 
     urls = extract_urls(command)
-    has_download_execute = bool(RE_DOWNLOAD_EXECUTE.search(command))
+    has_download_execute = has_download_execute_pattern(command)
 
     for url in urls:
         try:
@@ -364,6 +383,15 @@ def _list_files(root, patterns):
 
 def _check_text_file(path, allowlist, findings, suspicious_domains=None):
     try:
+        if os.path.getsize(path) > MAX_FILE_SIZE_BYTES:
+            findings.append((path, 0,
+                f"file too large to scan automatically "
+                f"(>{MAX_FILE_SIZE_BYTES // (1024*1024)}MB) — review it manually"))
+            return
+    except OSError:
+        pass  # getsize failed (file vanished between listing and checking) -- let open() below handle it
+
+    try:
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
             lines = f.readlines()
     except Exception as e:
@@ -410,7 +438,10 @@ def full_scan(root, allowlist_path=None):
     findings_claude = []
     suspicious_domains = set()
 
-    for path in _list_files(root, ["**/settings.json", "**/settings.local.json"]):
+    # settings.json/.local.json hooks + .mcp.json MCP servers -- security review: .mcp.json
+    # (server command/args launches an arbitrary process) was missing from scope; same risk
+    # class as hooks, now scanned the same way.
+    for path in _list_files(root, ["**/settings.json", "**/settings.local.json", "**/.mcp.json"]):
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
                 data = json.load(f)
@@ -421,7 +452,10 @@ def full_scan(root, allowlist_path=None):
         def _walk_hooks(node, json_path="hooks"):
             if isinstance(node, dict):
                 if "command" in node and isinstance(node["command"], str):
-                    r = check_command(node["command"], allowlist, check_age=False)
+                    full_command = node["command"]
+                    if isinstance(node.get("args"), list):
+                        full_command += " " + " ".join(str(a) for a in node["args"])
+                    r = check_command(full_command, allowlist, check_age=False)
                     for b in r["blocks"]:
                         findings_hooks.append((path, 0, f"[BLOCK] {json_path}: {b}"))
                     for w in r["warnings"]:
@@ -439,7 +473,8 @@ def full_scan(root, allowlist_path=None):
                 for idx, item in enumerate(node):
                     _walk_hooks(item, f"{json_path}[{idx}]")
 
-        _walk_hooks(data.get("hooks", {}))
+        _walk_hooks(data.get("hooks", {}), "hooks")
+        _walk_hooks(data.get("mcpServers", {}), "mcpServers")
 
         for entry in data.get("permissions", {}).get("allow", []):
             m = re.match(r"WebFetch\(domain:([^)]+)\)", entry)
