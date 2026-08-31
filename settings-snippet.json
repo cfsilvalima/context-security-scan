@@ -1,0 +1,43 @@
+{
+  "_comment": "Merge this into your existing .claude/settings.json (or settings.local.json) — copy each entry into the matching hooks.<Event> array, keeping whatever hooks are already there. Do NOT paste this whole file over your existing settings.json. Adjust the script path to wherever you placed context_security_scan.py.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python /absolute/path/to/context_security_scan.py --hook",
+            "timeout": 5,
+            "statusMessage": "checking external link..."
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python /absolute/path/to/context_security_scan.py --post-edit",
+            "timeout": 5,
+            "statusMessage": "checking sensitive file..."
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python /absolute/path/to/context_security_scan.py --session-start --root /absolute/path/to/your/project",
+            "timeout": 10,
+            "statusMessage": "scanning hooks/skills/CLAUDE.md..."
+          }
+        ]
+      }
+    ]
+  }
+}

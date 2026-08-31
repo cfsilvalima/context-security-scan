@@ -1,0 +1,35 @@
+# Allowlist of trusted domains for context_security_scan.py
+# One domain per line. Lines starting with # are comments.
+# A subdomain of a listed domain also passes (e.g. "api.github.com" passes if
+# "github.com" is listed).
+#
+# This file ships with a generic, broadly-useful starting set. Add your own
+# project's APIs, internal services, and tools below — the scan only knows
+# what you tell it.
+
+# Anthropic / Claude
+anthropic.com
+claude.ai
+claude.com
+console.anthropic.com
+docs.claude.com
+
+# Dev infrastructure
+github.com
+raw.githubusercontent.com
+githubusercontent.com
+npmjs.com
+registry.npmjs.org
+pypi.org
+files.pythonhosted.org
+nodejs.org
+python.org
+
+# Common CDNs
+cdnjs.cloudflare.com
+cdn.jsdelivr.net
+code.jquery.com
+fonts.googleapis.com
+fonts.gstatic.com
+
+# --- Add your own domains below ---
