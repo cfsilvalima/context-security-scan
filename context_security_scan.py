@@ -332,6 +332,22 @@ def extract_urls(text):
     return RE_URL.findall(text or "")
 
 
+def mask_url(url):
+    """OWASP checklist item ('secure logging'): a query string/fragment often carries an API
+    key or token (?key=SECRET, #access_token=...). This tool's warning/report messages can end
+    up persisted (session transcript, report file) -- strips query/fragment before including a
+    URL in any displayed text, keeps scheme+host+path (enough to identify the suspicious
+    domain, without the embedded secret)."""
+    try:
+        p = urlparse(url)
+        base = f"{p.scheme}://{p.netloc}{p.path}"
+        if p.query or p.fragment:
+            base += " [query/fragment omitted]"
+        return base
+    except Exception:
+        return url
+
+
 def check_command(command, allowlist, check_age=True):
     """Returns dict: ok (bool, allow to proceed), suspicious_urls, blocks, warnings.
 
@@ -398,7 +414,7 @@ def check_command(command, allowlist, check_age=True):
         else:
             result["warnings"].append(
                 "Link(s) to a domain outside the allowlist (not blocked, review before "
-                "trusting): " + ", ".join(result["suspicious_urls"])
+                "trusting): " + ", ".join(mask_url(u) for u in result["suspicious_urls"])
             )
 
     return result
@@ -456,7 +472,7 @@ def _check_text_file(path, allowlist, findings, suspicious_domains=None):
             if is_local(host):
                 continue
             if not domain_allowed(host, allowlist):
-                findings.append((path, i, f"URL outside allowlist: {url}"))
+                findings.append((path, i, f"URL outside allowlist: {mask_url(url)}"))
                 if suspicious_domains is not None and host:
                     suspicious_domains.add(host)
 

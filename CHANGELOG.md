@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.4.0
+
+Checklist-driven review (OWASP Top 10 / CWE categories, mapped against what actually applies
+to a local CLI tool with no auth, no database, no web rendering — most items didn't apply, one
+did):
+
+- **Fixes a secret-leakage risk in the tool's own output.** Warning and report messages
+  echoed the full suspicious URL, including its query string — which commonly carries an
+  API key or token (`?key=SECRET`). Since these messages can end up persisted (session
+  transcript, report file), that secret would leak into logs the tool itself creates. URLs
+  in every warning/report message are now stripped to scheme+host+path before display.
+- Confirmed and documented as N/A for this tool (no code change needed): SQL injection,
+  XSS/HTML encoding, session/cookie flags, JWT expiry, access-control/authorization,
+  CSPRNG token generation — none apply to a local, single-user, database-free CLI scanner.
+  Command-injection (OS command execution with untrusted input) was already structurally
+  impossible: this tool never executes a shell command or subprocess itself, only reads and
+  analyzes command text.
+
 ## 2.3.0
 
 Third security-review pass, applied immediately — this time focused on false positives
