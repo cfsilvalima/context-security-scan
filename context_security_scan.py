@@ -94,6 +94,13 @@ MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024  # 2MB -- protects --session-start (runs e
 # synchronous) from stalling on a deliberately huge injected file (DoS on the security gate
 # itself). Findings note the file was skipped for manual review instead of scanning line by line.
 RE_VALID_HOST = re.compile(r'^[a-zA-Z0-9.-]+$')  # safe charset before building an RDAP/VT URL
+MAX_STDIN_BYTES = 256 * 1024  # 256KB -- second security review: without this cap, an
+# artificially huge command payload (e.g. a prompt injection trying to disguise a malicious
+# command inside a giant blob, or just force slowness) can push the hook past its host's
+# timeout -- and a hook that times out or crashes tends to FAIL OPEN (the tool call goes
+# through), defeating the control without ever beating its detection logic. A legitimate
+# command/file path never comes close to 256KB. Above that -> blocks by default (fail-closed),
+# never silently passes through.
 
 LOCAL_HOST_PREFIXES = ("127.", "192.168.", "10.", "172.16.", "172.17.", "172.18.", "172.19.",
                         "172.2", "172.30.", "172.31.")
@@ -115,7 +122,16 @@ RE_DOWNLOAD_VERB = re.compile(
 )
 RE_EXEC_VERB = re.compile(
     r'\b(bash|sh|zsh|iex|invoke-expression|python3?|powershell|pwsh|cmd(?:\.exe)?|'
-    r'mshta|regsvr32|rundll32|wscript|cscript)\b',
+    r'mshta|regsvr32|rundll32|wscript|cscript|eval|source)\b',
+    re.IGNORECASE
+)
+
+# second security review: -EncodedCommand/-enc (PowerShell) runs an arbitrary base64 blob with
+# NO url and no download verb visible -- slips past has_download_execute_pattern() entirely
+# (it requires a download verb). Classic obfuscation technique in Windows attacks/LOLBins,
+# checked separately, always blocks regardless of URL presence.
+RE_OBFUSCATED_COMMAND = re.compile(
+    r'-e(nc(odedcommand)?)?\s+[a-zA-Z0-9+/=]{20,}',
     re.IGNORECASE
 )
 
@@ -340,6 +356,14 @@ def check_command(command, allowlist, check_age=True):
             "source, and only then run it in a separate command."
         )
 
+    if RE_OBFUSCATED_COMMAND.search(command):
+        result["ok"] = False
+        result["blocks"].append(
+            "Obfuscated command pattern (-EncodedCommand/-enc PowerShell base64 blob) — "
+            "always blocked, even with no visible URL. Encoded-blob execution hides the "
+            "real command; decode and review it before running."
+        )
+
     if result["suspicious_urls"] and not has_download_execute:
         young_domains = []
         for url in result["suspicious_urls"]:
@@ -542,7 +566,18 @@ def _print_report(root, findings_hooks, findings_skills, findings_claude, reputa
 
 def hook_mode(allowlist_path=None):
     try:
-        raw = sys.stdin.read()
+        raw = sys.stdin.read(MAX_STDIN_BYTES + 1)
+        if len(raw) > MAX_STDIN_BYTES:
+            # implausible size for a real command -- fail CLOSED on purpose: a legitimate
+            # command/URL never gets close to 256KB. Blocking here prevents an oversized
+            # payload from becoming a bypass via the hook's own timeout.
+            print(
+                f"[context_security_scan] BLOCKED: command payload larger than "
+                f"{MAX_STDIN_BYTES // 1024}KB — implausible for a real command, refused for "
+                "safety (avoids the hook's own timeout becoming a bypass).",
+                file=sys.stderr
+            )
+            sys.exit(2)
         data = json.loads(raw) if raw.strip() else {}
     except Exception:
         data = {}
@@ -583,7 +618,11 @@ def hook_mode(allowlist_path=None):
 
 def post_edit_mode():
     try:
-        raw = sys.stdin.read()
+        raw = sys.stdin.read(MAX_STDIN_BYTES + 1)
+        if len(raw) > MAX_STDIN_BYTES:
+            # PostToolUse can't undo the edit that already happened -- safe failure here is
+            # just skipping the reminder, not trying to process an oversized payload
+            sys.exit(0)
         data = json.loads(raw) if raw.strip() else {}
     except Exception:
         data = {}

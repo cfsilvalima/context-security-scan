@@ -112,6 +112,18 @@ context — will **not** be caught by `--full`, and an attack that never
 becomes a shell command or web fetch (it just steers the agent's reasoning)
 will not be caught by `--hook` either.
 
+**Verb-name matching has a hard ceiling that no amount of regex tuning removes:**
+a command that builds the interpreter/download name at runtime — e.g. PowerShell
+`$c='cu'+'rl'; & $c ...`, or piecing a word together from substrings/environment
+variables — never contains the literal word `curl`/`bash`/`iex`/etc. as text, so
+`--hook` cannot see it. Same for dot-sourcing (`. ./script.sh`, PowerShell
+`. .\script.ps1`) invoking an already-downloaded file without any recognizable
+verb at all. Catching those needs actually parsing/executing the command (an AST
+or a sandboxed dry-run), which this tool deliberately doesn't attempt — it's a
+lightweight text scan, not a shell parser. Treat every block/warning this tool
+produces as a floor, not a ceiling, on what a determined, tool-aware attacker
+could get past it.
+
 `--post-edit` forces the agent to actually read the small set of files that
 function as instructions, right when they change — it does not replace
 that read with anything automated; it just makes sure it happens. A hash

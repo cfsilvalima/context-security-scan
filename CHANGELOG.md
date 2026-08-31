@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.2.0
+
+Second security-review pass, applied immediately:
+
+- **Adds `eval` and `source` to the recognized execution verbs.** `x=$(curl
+  URL); eval "$x"` and `curl -o x.sh URL && source x.sh` are common
+  download-and-execute shapes that neither verb list caught before.
+- **Adds detection for PowerShell `-EncodedCommand`/`-enc`** (an inline
+  base64 blob) as its own always-block condition, independent of URL/download
+  verb presence — this obfuscation technique runs arbitrary code with no
+  visible URL and no curl/wget, so it was invisible to every prior check.
+- **Fixes a fail-open risk in the checker itself.** stdin had no size cap;
+  an artificially huge payload could push a hook past its host's timeout,
+  and a hook that times out or crashes tends to fail open (the tool call
+  goes through unchecked) — meaning an attacker didn't need to beat the
+  detection logic, just make the checker slow enough to miss its window.
+  `--hook` now blocks (fail-closed) on any payload over 256KB; `--post-edit`
+  safely skips processing instead (it can't undo an edit that already
+  happened, so silently skipping the reminder is the safe failure there).
+- Documents, rather than "fixes" (no regex can), the hard ceiling of
+  verb-name matching: runtime-constructed command names (string
+  concatenation, variables) and dot-sourcing never contain a literal verb
+  this tool can match — see the Limitation section in README.
+
 ## 2.1.0
 
 Security review of the tool itself, applied immediately:
