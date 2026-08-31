@@ -74,7 +74,7 @@ IMPORTANT LIMITATION (read this before trusting the tool):
   actually function as instructions (never on your ordinary source code); it does not
   replace that read.
 
-Author: Carlos Fred da Silva Lima (@cfsilvalima)
+Author: @cfsilvalima
 License: MIT (see LICENSE).
 """
 import sys

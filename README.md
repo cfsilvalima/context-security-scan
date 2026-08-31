@@ -121,4 +121,4 @@ MIT — see `LICENSE`. Use it, modify it, redistribute it, keep the notice.
 
 ## Author
 
-[Carlos Fred da Silva Lima](https://github.com/cfsilvalima) ([@cfsilvalima](https://github.com/cfsilvalima))
+[@cfsilvalima](https://github.com/cfsilvalima)
