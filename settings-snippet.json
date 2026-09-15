@@ -25,6 +25,17 @@
             "statusMessage": "checking sensitive file..."
           }
         ]
+      },
+      {
+        "matcher": "WebSearch|WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python /absolute/path/to/context_security_scan.py --post-tool-output",
+            "timeout": 5,
+            "statusMessage": "checking fetched content..."
+          }
+        ]
       }
     ],
     "SessionStart": [
